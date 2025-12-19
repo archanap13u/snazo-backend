@@ -49,7 +49,8 @@ const upload = multer({ storage: storage });
 
 app.use('/images', express.static('upload/images'));
 app.post("/api/upload", upload.single('product'), (req, res) => {
-    res.json({ success: 1, image_url: `http://localhost:${port}/images/${req.file.filename}` })
+    const baseURL = process.env.BACKEND_URL || `https://snazo-backend-z0hx.onrender.com`;
+    res.json({ success: 1, image_url: `${baseURL}/images/${req.file.filename}` })
 })
 
 // --- 4. MODELS ---
@@ -99,6 +100,17 @@ const Promo = mongoose.model('Promo', {
     code: { type: String, required: true },
     discountValue: { type: Number, required: true },
     active: { type: Boolean, default: true }
+});
+
+const PartnerRequest = mongoose.model('PartnerRequest', {
+    name: String,
+    email: String,
+    phone: String,
+    businessName: String,
+    businessType: String,
+    city: String,
+    message: String,
+    date: { type: Date, default: Date.now }
 });
 
 // --- 5. API ROUTES (Prefixed with /api) ---
@@ -258,6 +270,23 @@ app.post('/api/promos', async (req, res) => {
 });
 app.delete('/api/promos/:id', async (req, res) => {
     await Promo.findByIdAndDelete(req.params.id);
+    res.json({ success: true });
+});
+
+// --- Partner Requests ---
+app.post('/api/partners', async (req, res) => {
+    const partner = new PartnerRequest(req.body);
+    await partner.save();
+    res.json({ success: true });
+});
+
+app.get('/api/partners', async (req, res) => {
+    const partners = await PartnerRequest.find({}).sort({ date: -1 });
+    res.json(partners);
+});
+
+app.delete('/api/partners/:id', async (req, res) => {
+    await PartnerRequest.findByIdAndDelete(req.params.id);
     res.json({ success: true });
 });
 
