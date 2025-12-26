@@ -32,8 +32,16 @@ exports.addOrderItems = async (req, res) => {
     });
 
     const createdOrder = await order.save();
+
+    // Calculate and Update Reward Points (₹100 = 50 Points)
+    const pointsEarned = Math.floor(finalAmount / 100) * 50;
+    if (pointsEarned > 0) {
+      const User = require('../models/User'); // Import User model inline to avoid circular dependency if any
+      await User.findByIdAndUpdate(req.user._id, { $inc: { rewardPoints: pointsEarned } });
+    }
+
     res.status(201).json(createdOrder);
-    
+
   } catch (error) {
     console.error("Order Error:", error);
     res.status(500).json({ message: 'Order creation failed' });
@@ -64,7 +72,7 @@ exports.getOrders = async (req, res) => {
     const orders = await Order.find({})
       .populate('user', 'id name email')
       .sort({ createdAt: -1 });
-      
+
     res.json(orders);
   } catch (error) {
     console.error(error);
@@ -82,8 +90,8 @@ exports.updateOrderToDelivered = async (req, res) => {
       // Update Status Enum to 'delivered'
       order.status = 'delivered';
       // Also update payment if it was COD
-      if(order.paymentMethod === 'cod') {
-         order.paymentStatus = 'paid';
+      if (order.paymentMethod === 'cod') {
+        order.paymentStatus = 'paid';
       }
 
       const updatedOrder = await order.save();

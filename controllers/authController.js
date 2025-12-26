@@ -28,7 +28,8 @@ exports.registerUser = async (req, res) => {
       name,
       email,
       password, // Ensure your User model has a 'pre-save' hook to hash this password!
-      role: role 
+      role: role,
+      referralCode: Math.random().toString(36).substring(2, 8).toUpperCase()
     });
 
     // 4. Send Response
@@ -37,8 +38,11 @@ exports.registerUser = async (req, res) => {
         _id: user._id,
         name: user.name,
         email: user.email,
-        role: user.role, 
+        role: user.role,
+        rewardPoints: user.rewardPoints || 0,
+        referralCode: user.referralCode,
         token: generateToken(user._id, user.role), // Pass role to token generator
+        success: true
       });
     } else {
       res.status(400).json({ message: 'Invalid user data' });
@@ -62,14 +66,17 @@ exports.authUser = async (req, res) => {
     // 2. Check password
     // NOTE: This assumes your User model has a method named 'matchPassword' (using bcrypt)
     if (user && (await user.matchPassword(password))) {
-      
+
       // 3. Send Response
       res.json({
         _id: user._id,
         name: user.name,
         email: user.email,
         role: user.role, // Frontend uses this to redirect to Admin Dashboard
+        rewardPoints: user.rewardPoints || 0,
+        referralCode: user.referralCode,
         token: generateToken(user._id, user.role),
+        success: true
       });
 
     } else {

@@ -22,12 +22,12 @@ const userSchema = mongoose.Schema(
     role: {
       type: String,
       default: 'user',
-      enum: ['user', 'admin'], 
+      enum: ['user', 'admin'],
     },
     // Store cart items here { productId: quantity }
     cartData: {
       type: Object,
-      default: {} 
+      default: {}
     },
     // Store default address
     address: {
@@ -36,6 +36,15 @@ const userSchema = mongoose.Schema(
       state: String,
       zip: String,
       country: String
+    },
+    rewardPoints: {
+      type: Number,
+      default: 0
+    },
+    referralCode: {
+      type: String,
+      unique: true,
+      sparse: true // Allow null for existing users without immediate code
     }
   },
   {

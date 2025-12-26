@@ -4,17 +4,39 @@ dotenv.config();
 import mongoose from "mongoose";
 import jwt from "jsonwebtoken";
 import multer from "multer";
-import path from "path";
+import * as path from "path";
 import cors from "cors";
 import fs from "fs";
+import { fileURLToPath } from "node:url";
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
 
 const port = 5000;
 const app = express();
 
-app.use(express.json());
+// CORS Configuration - Allow both local and deployed frontend
+const allowedOrigins = [
+    'http://localhost:5173',
+    'http://localhost:3000',
+    'https://snazo-frontend.vercel.app'
+];
+
 app.use(cors({
+    origin: function (origin, callback) {
+        // Allow requests with no origin (like mobile apps or curl requests)
+        if (!origin) return callback(null, true);
+        if (allowedOrigins.indexOf(origin) === -1) {
+            const msg = 'The CORS policy for this site does not allow access from the specified Origin.';
+            return callback(new Error(msg), false);
+        }
+        return callback(null, true);
+    },
+    credentials: true,
     exposedHeaders: ['X-Debug-User-Id']
 }));
+
+app.use(express.json());
 
 // --- 1. DATABASE CONNECTION ---
 const MONGO_URI = process.env.MONGO_URI;
@@ -60,14 +82,16 @@ const User = mongoose.model('User', {
     password: String,
     cartData: Object,
     date: { type: Date, default: Date.now },
-    role: { type: String, default: 'user' }
+    role: { type: String, default: 'user' },
+    rewardPoints: { type: Number, default: 0 },
+    referralCode: { type: String, unique: true }
 });
 
 const Product = mongoose.model("Product", {
-    id: { type: Number, required: true },
+    id: { type: Number, required: true, index: true, unique: true },
     name: { type: String, required: true },
     image: { type: String, required: true },
-    category: { type: String, required: true },
+    category: { type: String, required: true, index: true },
     new_price: { type: Number, required: true },
     old_price: { type: Number, required: true },
     description: { type: String, default: "" },
@@ -117,13 +141,14 @@ const PartnerRequest = mongoose.model('PartnerRequest', {
 
 // --- Products ---
 app.get('/api/products', async (req, res) => {
-    const products = await Product.find({});
+    // Only fetch essential fields for listing
+    const products = await Product.find({ available: true }, 'id name image category new_price old_price rating weight isBestSeller');
     res.send(products);
 });
 
 // Frontend Compatibility Alias
 app.get('/api/allproducts', async (req, res) => {
-    const products = await Product.find({});
+    const products = await Product.find({ available: true }, 'id name image category new_price old_price rating weight isBestSeller');
     res.send(products);
 });
 
@@ -177,6 +202,18 @@ app.post('/api/orders', fetchUser, async (req, res) => {
             discountAmount: req.body.discountAmount || 0
         });
         await order.save();
+
+        // Calculate and Update Reward Points (₹1 = 0.5 Points)
+        const finalAmount = req.body.totalAmount;
+        const pointsEarned = Math.floor(finalAmount * 0.5);
+
+        console.log(`Order Placed: ${order._id} for amount ${finalAmount}. Points earned: ${pointsEarned} for user ${req.user.id}`);
+
+        if (pointsEarned > 0) {
+            const updatedUser = await User.findByIdAndUpdate(req.user.id, { $inc: { rewardPoints: pointsEarned } }, { new: true });
+            console.log(`User ${req.user.id} now has ${updatedUser?.rewardPoints} points.`);
+        }
+
         res.json({ success: true, orderId: order._id });
     } catch (error) {
         res.status(500).json({ success: false, message: "Error placing order" });
@@ -354,13 +391,13 @@ app.post('/api/auth/register', async (req, res) => {
         email: req.body.email,
         password: req.body.password,
         cartData: {},
-        role: 'user'
-        // To create an ADMIN temporarily, change to 'admin'
+        role: 'user',
+        referralCode: Math.random().toString(36).substring(2, 8).toUpperCase()
     });
 
     await user.save();
     const token = jwt.sign({ user: { id: user.id, role: user.role } }, 'secret_ecom');
-    res.json({ success: true, token, user: { id: user.id, name: user.name, email: user.email, role: user.role } });
+    res.json({ success: true, token, user: { id: user.id, name: user.name, email: user.email, role: user.role, rewardPoints: 0, referralCode: user.referralCode } });
 });
 
 app.post('/api/auth/login', async (req, res) => {
@@ -369,9 +406,55 @@ app.post('/api/auth/login', async (req, res) => {
         const passCompare = req.body.password === user.password;
         if (passCompare) {
             const token = jwt.sign({ user: { id: user.id, role: user.role } }, 'secret_ecom');
-            res.json({ success: true, token, user: { id: user.id, name: user.name, email: user.email, role: user.role } });
+            res.json({
+                success: true,
+                token,
+                user: {
+                    id: user.id,
+                    name: user.name,
+                    email: user.email,
+                    role: user.role,
+                    rewardPoints: user.rewardPoints || 0,
+                    referralCode: user.referralCode
+                }
+            });
         } else res.status(400).json({ success: false, errors: "Wrong Password" });
     } else res.status(400).json({ success: false, errors: "Wrong Email" });
+});
+
+app.get('/api/auth/profile', fetchUser, async (req, res) => {
+    console.log(`Profile requested for user: ${req.user.id}`);
+    try {
+        const user = await User.findById(req.user.id);
+        if (!user) return res.status(404).json({ success: false, message: "User not found" });
+        res.json({
+            success: true,
+            user: {
+                id: user.id,
+                name: user.name,
+                email: user.email,
+                role: user.role,
+                rewardPoints: user.rewardPoints || 0,
+                referralCode: user.referralCode
+            }
+        });
+    } catch (e) {
+        res.status(500).json({ success: false, message: "Server Error" });
+    }
+});
+
+// --- 6. SERVE FRONTEND ---
+// Serve static files from the React app
+app.use(express.static(path.join(__dirname, '../frontend/dist')));
+
+// The "catchall" handler: for any request that doesn't
+// match one above, send back React's index.html file.
+app.get('*', (req, res) => {
+    // If it's an API route that reached here, it's a genuine 404
+    if (req.path.startsWith('/api')) {
+        return res.status(404).send({ message: "API route not found" });
+    }
+    res.sendFile(path.join(__dirname, '../frontend/dist/index.html'));
 });
 
 app.listen(port, (error) => {
